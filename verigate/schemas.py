@@ -16,17 +16,20 @@ class ProposeRequest(BaseModel):
     use_fallback: bool = False
     auto_dispatch: bool = False
     fault_mode: Literal["none", "drop_after_commit"] = "none"
+    provider_idempotent: bool = True
 
 
 class ApproveRequest(BaseModel):
     reviewer: str = "ops-lead"
     auto_dispatch: bool = True
     fault_mode: Literal["none", "drop_after_commit"] = "none"
+    provider_idempotent: bool = True
 
 
 class DispatchRequest(BaseModel):
     fault_mode: Literal["none", "drop_after_commit"] = "none"
     tamper_amount_paise: int | None = None
+    provider_idempotent: bool = True
 
 
 class NaiveRefundRequest(BaseModel):
@@ -70,6 +73,7 @@ class RefundIntentOut(BaseModel):
     parser_source: str
     created_at: str
     updated_at: str
+    provider_idempotent: bool = True
 
 
 class ProviderRefundOut(BaseModel):
@@ -114,3 +118,26 @@ class ProposeResponseOut(BaseModel):
 class ActionResponseOut(BaseModel):
     intent: RefundIntentOut
     dispatch_result: DispatchResultOut | None = None
+
+
+class BenchmarkCaseOut(BaseModel):
+    name: str
+    attempts: int
+    provider_rows: int
+    duplicates: int
+    status: str
+    passed: bool
+
+
+class BenchmarkLatencyOut(BaseModel):
+    samples: int
+    propose_dispatch_median_ms: float
+    propose_dispatch_p95_ms: float
+    replay_median_ms: float
+    replay_p95_ms: float
+
+
+class BenchmarkReportOut(BaseModel):
+    synthetic_label: str
+    cases: list[BenchmarkCaseOut]
+    latency: BenchmarkLatencyOut

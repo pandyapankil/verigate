@@ -1,8 +1,24 @@
 import sqlite3
+from contextlib import nullcontext
 from uuid import uuid4
 
 from verigate.db import utc_now
 from verigate.schemas import DispatchResultOut
+
+
+def find_provider_refund(
+    conn: sqlite3.Connection, order_id: str, amount_paise: int, currency: str
+) -> dict | None:
+    row = conn.execute(
+        """
+        SELECT * FROM provider_refunds
+        WHERE order_id = ? AND amount_paise = ? AND currency = ?
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT 1
+        """,
+        (order_id, amount_paise, currency),
+    ).fetchone()
+    return dict(row) if row is not None else None
 
 
 def process_provider_refund(
@@ -14,8 +30,10 @@ def process_provider_refund(
     params_hash: str,
     fault_mode: str,
 ) -> DispatchResultOut:
-    conn.execute("BEGIN IMMEDIATE")
-    with conn:
+    # Gateway dispatch owns the transaction when it updates the intent and ledger together.
+    with (nullcontext() if conn.in_transaction else conn):
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
         if idempotency_key is not None:
             existing = conn.execute(
                 "SELECT receipt_id, params_hash FROM provider_refunds WHERE idempotency_key = ?",

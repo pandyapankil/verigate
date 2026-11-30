@@ -6,3 +6,10 @@ tests.xml
 .env
 
 skills/system/run-workflow
+
+.venv/
+__pycache__/
+.pytest_cache/
+*.db*
+tests.xml
+.env

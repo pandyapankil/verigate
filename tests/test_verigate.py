@@ -3,6 +3,7 @@ import math
 import statistics
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ ROOT_DIR = str(Path(__file__).resolve().parents[1])
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
+from verigate.db import get_connection
 from verigate.main import app
 
 
@@ -331,3 +333,159 @@ def test_synthetic_latency_benchmark_report(client: TestClient) -> None:
         ]
     )
     print(report)
+
+
+def test_non_idempotent_drop_blocks_blind_retry_and_reconciles(client: TestClient) -> None:
+    propose_resp = client.post(
+        "/api/refunds/propose",
+        json={
+            "ticket_text": "Order ORD-1001: duplicate card charge, please refund ₹1,200.",
+            "use_fallback": True,
+            "auto_dispatch": True,
+            "fault_mode": "drop_after_commit",
+            "provider_idempotent": False,
+        },
+    )
+    assert propose_resp.status_code == 200
+    propose_data = propose_resp.json()
+    assert propose_data["dispatch_result"] is not None
+    assert propose_data["dispatch_result"]["http_status"] == 504
+    assert propose_data["dispatch_result"]["ok"] is False
+
+    intent = propose_data["intent"]
+    assert intent["status"] == "OUTCOME_UNKNOWN"
+    assert intent["provider_idempotent"] is False
+
+    rows_after_drop = _provider_rows_for_order(client, "ORD-1001")
+    assert len(rows_after_drop) == 1
+    existing_receipt_id = rows_after_drop[0]["receipt_id"]
+
+    retry_resp = client.post(
+        f"/api/refunds/{intent['intent_id']}/dispatch",
+        json={"fault_mode": "none", "provider_idempotent": False},
+    )
+    assert retry_resp.status_code == 200
+    retry_data = retry_resp.json()
+    assert retry_data["dispatch_result"] is not None
+    assert retry_data["dispatch_result"]["http_status"] == 409
+    assert retry_data["dispatch_result"]["ok"] is False
+    assert retry_data["dispatch_result"]["error"] == "BLIND_RETRY_BLOCKED_NON_IDEMPOTENT"
+    assert len(_provider_rows_for_order(client, "ORD-1001")) == 1
+
+    reconcile_resp = client.post(f"/api/refunds/{intent['intent_id']}/reconcile")
+    assert reconcile_resp.status_code == 200
+    reconcile_data = reconcile_resp.json()
+    assert reconcile_data["dispatch_result"] is not None
+    assert reconcile_data["dispatch_result"]["http_status"] == 200
+    assert reconcile_data["dispatch_result"]["ok"] is True
+    assert reconcile_data["dispatch_result"]["replayed"] is True
+
+    reconciled_intent = reconcile_data["intent"]
+    assert reconciled_intent["status"] == "COMPLETED"
+    assert reconciled_intent["provider_receipt_id"] == existing_receipt_id
+
+    rows_after_reconcile = _provider_rows_for_order(client, "ORD-1001")
+    assert len(rows_after_reconcile) == 1
+
+
+def test_reconcile_when_provider_never_committed_allows_retry(client: TestClient) -> None:
+    propose_resp = client.post(
+        "/api/refunds/propose",
+        json={
+            "ticket_text": "Order ORD-1001: duplicate card charge, please refund ₹1,200.",
+            "use_fallback": True,
+            "auto_dispatch": False,
+            "fault_mode": "none",
+            "provider_idempotent": False,
+        },
+    )
+    assert propose_resp.status_code == 200
+    intent = propose_resp.json()["intent"]
+    assert intent["status"] == "APPROVED"
+    intent_id = intent["intent_id"]
+
+    with closing(get_connection()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            """
+            UPDATE refund_intents
+            SET status = 'OUTCOME_UNKNOWN',
+                attempt_count = 1,
+                last_error = 'UPSTREAM_RESPONSE_LOST_NON_IDEMPOTENT'
+            WHERE intent_id = ?
+            """,
+            (intent_id,),
+        )
+
+    assert len(_provider_rows_for_order(client, "ORD-1001")) == 0
+
+    reconcile_resp = client.post(f"/api/refunds/{intent_id}/reconcile")
+    assert reconcile_resp.status_code == 200
+    reconcile_data = reconcile_resp.json()
+    assert reconcile_data["dispatch_result"] is not None
+    assert reconcile_data["dispatch_result"]["http_status"] == 200
+    assert reconcile_data["dispatch_result"]["ok"] is True
+    assert reconcile_data["dispatch_result"]["replayed"] is False
+    assert reconcile_data["dispatch_result"]["receipt_id"] is None
+
+    reconciled_intent = reconcile_data["intent"]
+    assert reconciled_intent["status"] == "APPROVED"
+    assert reconciled_intent["last_error"] is None
+    assert len(_provider_rows_for_order(client, "ORD-1001")) == 0
+
+    retry_resp = client.post(
+        f"/api/refunds/{intent_id}/dispatch",
+        json={"fault_mode": "none", "provider_idempotent": False},
+    )
+    assert retry_resp.status_code == 200
+    retry_data = retry_resp.json()
+    assert retry_data["dispatch_result"] is not None
+    assert retry_data["dispatch_result"]["http_status"] == 200
+    assert retry_data["dispatch_result"]["ok"] is True
+    assert retry_data["intent"]["status"] == "COMPLETED"
+
+    rows_after_retry = _provider_rows_for_order(client, "ORD-1001")
+    assert len(rows_after_retry) == 1
+    assert retry_data["intent"]["provider_receipt_id"] == rows_after_retry[0]["receipt_id"]
+
+
+def test_live_benchmark_endpoint_isolated_from_live_db(client: TestClient) -> None:
+    state_before = client.get("/api/state").json()
+    assert len(state_before["provider_refunds"]) == 0
+    assert state_before["metrics"]["provider_refund_rows"] == 0
+
+    bench_resp = client.post("/api/benchmark")
+    assert bench_resp.status_code == 200
+    report = bench_resp.json()
+
+    cases_by_name = {case["name"]: case for case in report["cases"]}
+    naive_case = cases_by_name["Naive Baseline (No Idempotency, 504 + Retry)"]
+    assert naive_case["provider_rows"] == 2
+    assert naive_case["duplicates"] == 1
+    assert naive_case["passed"] is True
+
+    idempotent_case = cases_by_name["VeriGate Idempotent Recovery (504 + Retry)"]
+    assert idempotent_case["provider_rows"] == 1
+    assert idempotent_case["duplicates"] == 0
+    assert idempotent_case["passed"] is True
+
+    non_idempotent_case = cases_by_name["VeriGate Non-Idempotent Recovery (504 -> Reconcile)"]
+    assert non_idempotent_case["provider_rows"] == 1
+    assert non_idempotent_case["duplicates"] == 0
+    assert non_idempotent_case["passed"] is True
+
+    latency = report["latency"]
+    assert latency["samples"] == 20
+    for key in (
+        "propose_dispatch_median_ms",
+        "propose_dispatch_p95_ms",
+        "replay_median_ms",
+        "replay_p95_ms",
+    ):
+        assert isinstance(latency[key], float)
+        assert latency[key] > 0.0
+
+    state_after = client.get("/api/state").json()
+    assert len(state_after["provider_refunds"]) == 0
+    assert state_after["metrics"]["provider_refund_rows"] == 0
+    assert len(state_after["intents"]) == 0

@@ -24,6 +24,7 @@
         <button id="reset-demo" class="button button-neutral" type="button" disabled>
           <span class="reset-icon" aria-hidden="true">↻</span> Reset Demo DB
         </button>
+        <button id="run-benchmark" class="button button-benchmark" type="button" aria-haspopup="dialog" disabled>Run Live Benchmark</button>
       </div>
     </header>
 
@@ -66,6 +67,11 @@
             <input id="drop-response" type="checkbox">
             <span><strong>Simulate Provider Fault:</strong><small>Drop Response After Commit (504)</small></span>
           </label>
+          <div class="provider-control">
+            <input id="provider-idempotent" type="checkbox" aria-describedby="provider-idempotent-help" checked>
+            <label for="provider-idempotent">Provider Supports Idempotency-Key</label>
+            <small id="provider-idempotent-help">Uncheck to simulate a legacy bank/UPI gateway without idempotency keys.</small>
+          </div>
           <button id="propose" class="button button-primary" type="submit" disabled>
             Propose &amp; Run via AI <span aria-hidden="true">→</span>
           </button>
@@ -133,5 +139,28 @@
       </section>
     </main>
   </div>
+  <dialog id="benchmark-dialog" class="benchmark-dialog" aria-labelledby="benchmark-heading">
+    <header class="benchmark-header">
+      <h2 id="benchmark-heading">Live Synthetic Benchmark (Isolated Temp DB)</h2>
+      <form method="dialog">
+        <button class="button button-neutral" type="submit" autofocus>Close</button>
+      </form>
+    </header>
+    <p id="benchmark-status" class="benchmark-status" role="status"></p>
+    <div id="benchmark-results" hidden>
+      <div class="table-wrap benchmark-table-wrap" role="region" aria-label="Scenario comparison" tabindex="0">
+        <table class="benchmark-table" aria-label="Benchmark scenarios">
+          <thead>
+            <tr><th scope="col">Scenario</th><th scope="col" class="number">Attempts</th><th scope="col" class="number">Provider Rows</th><th scope="col">Duplicates</th><th scope="col">Outcome</th></tr>
+          </thead>
+          <tbody id="benchmark-cases"></tbody>
+        </table>
+      </div>
+      <section class="benchmark-latency" aria-labelledby="benchmark-latency-heading">
+        <h3 id="benchmark-latency-heading">Measured Latency</h3>
+        <div id="benchmark-latency" class="latency-pills"></div>
+      </section>
+    </div>
+  </dialog>
 </body>
 </html>

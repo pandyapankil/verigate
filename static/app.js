@@ -5,6 +5,12 @@ const ui = {
   health: byId("gemini-status"),
   fallback: byId("use-fallback"),
   reset: byId("reset-demo"),
+  benchmark: byId("run-benchmark"),
+  benchmarkDialog: byId("benchmark-dialog"),
+  benchmarkStatus: byId("benchmark-status"),
+  benchmarkResults: byId("benchmark-results"),
+  benchmarkCases: byId("benchmark-cases"),
+  benchmarkLatency: byId("benchmark-latency"),
   attempts: byId("metric-attempts"),
   rows: byId("metric-rows"),
   duplicates: byId("metric-duplicates"),
@@ -12,6 +18,7 @@ const ui = {
   presets: byId("presets"),
   ticket: byId("ticket-text"),
   fault: byId("drop-response"),
+  providerIdempotent: byId("provider-idempotent"),
   propose: byId("propose"),
   naive: byId("naive-demo"),
   banner: byId("latest-result"),
@@ -27,6 +34,7 @@ const ui = {
 const rupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
 const money = (paise) => rupees.format(paise / 100);
 const faultMode = () => ui.fault.checked ? "drop_after_commit" : "none";
+const blindRetryBlocked = "BLIND_RETRY_BLOCKED_NON_IDEMPOTENT";
 let busy = true;
 let resultDetail = "";
 
@@ -82,7 +90,11 @@ function showDispatch(result, detail = result.detail) {
       showResult("warning", "504 Response Lost After Commit", detail || "The provider committed the refund before the response was lost.");
       break;
     case 409:
-      showResult("error", "409 Parameter Mismatch Blocked", detail || "The replay amount differs from the approved request.");
+      if (result.error === blindRetryBlocked) {
+        showResult("error", "409 Blind Retry Blocked", detail || "Reconcile with the provider ledger before retrying.");
+      } else {
+        showResult("error", "409 Parameter Mismatch Blocked", detail || "The replay amount differs from the approved request.");
+      }
       break;
     default:
       showResult("error", `${result.http_status} Dispatch Failed`, detail || result.error);
@@ -91,7 +103,11 @@ function showDispatch(result, detail = result.detail) {
 
 function showIntentResult({ intent, dispatch_result }) {
   if (dispatch_result) {
-    showDispatch(dispatch_result);
+    if (dispatch_result.http_status === 504 && intent.status === "OUTCOME_UNKNOWN") {
+      showResult("warning", "504 Response Lost — Outcome Unknown", "Reconcile with the provider ledger to recover the refund status.");
+    } else {
+      showDispatch(dispatch_result);
+    }
     return;
   }
   switch (intent.status) {
@@ -109,7 +125,7 @@ function showIntentResult({ intent, dispatch_result }) {
 
 function setBusy(value) {
   busy = value;
-  for (const control of [ui.fallback, ui.reset, ui.ticket, ui.fault, ui.propose, ui.naive]) {
+  for (const control of [ui.fallback, ui.reset, ui.benchmark, ui.ticket, ui.fault, ui.providerIdempotent, ui.propose, ui.naive]) {
     control.disabled = value;
   }
   for (const button of document.querySelectorAll(".preset, .intent-actions button")) {
@@ -193,7 +209,10 @@ function intentCard(intent) {
     REJECTED: "error",
     POLICY_REJECTED: "error",
   };
-  header.append(element("strong", "intent-id mono", intent.intent_id), pill(intent.status, tones[intent.status]));
+  const badge = intent.status === "OUTCOME_UNKNOWN"
+    ? pill("OUTCOME UNKNOWN", "warning", "outcome-unknown")
+    : pill(intent.status, tones[intent.status]);
+  header.append(element("strong", "intent-id mono", intent.intent_id), badge);
 
   const summary = element("div", "intent-summary");
   summary.append(element("span", "intent-amount", money(intent.amount_paise)), element("span", "intent-order mono", intent.order_id));
@@ -221,6 +240,28 @@ function intentCard(intent) {
     )));
   }
 
+  if (intent.status === "APPROVED") {
+    actions.append(actionButton("Dispatch Refund", "approve", () => refundAction(
+      "Dispatching refund…", `${path}/dispatch`, { fault_mode: faultMode() },
+    )));
+  }
+
+  if (intent.status === "OUTCOME_UNKNOWN") {
+    actions.append(
+      actionButton("Reconcile with Provider Ledger", "reconcile", () => runAction("Reconciling with provider ledger…", async () => {
+        const { dispatch_result: result } = await request(`${path}/reconcile`, "POST");
+        if (result.replayed) {
+          showResult("success", "200 Reconciled — Existing Refund Found", `${result.receipt_id} · ${result.detail}`);
+        } else {
+          showResult("neutral", "200 Reconciled — Safe to Dispatch", result.detail);
+        }
+      })),
+      actionButton("Attempt Blind Retry (Blocked 409)", "neutral", () => refundAction(
+        "Checking blind retry…", `${path}/dispatch`, { fault_mode: "none" },
+      )),
+    );
+  }
+
   if (intent.status === "DISPATCHING" || intent.status === "COMPLETED") {
     actions.append(actionButton("Tamper Amount Replay (+₹500)", "tamper", () => refundAction(
       "Checking tampered replay…", `${path}/dispatch`,
@@ -233,7 +274,8 @@ function intentCard(intent) {
 }
 
 function refundAction(working, path, body) {
-  return runAction(working, async () => showIntentResult(await request(path, "POST", body)));
+  const payload = { ...body, provider_idempotent: ui.providerIdempotent.checked };
+  return runAction(working, async () => showIntentResult(await request(path, "POST", payload)));
 }
 
 function cell(row, value, className = "") {
@@ -295,20 +337,53 @@ function renderState(state) {
     ? intents.map(intentCard)
     : [element("p", "empty empty-card", "No refund intents yet. Choose a demo preset to get started.")]));
 
+  const events = [...state.events].sort((a, b) => b.id - a.id);
+  const reconciled = events.find((event) => event.event_type === "RECONCILED_EXISTING_REFUND");
   const proven = intents.find((intent) => intent.attempt_count >= 2 && intent.status === "COMPLETED");
-  ui.proof.hidden = !proven;
-  ui.proof.textContent = proven
-    ? `PROVEN: ${proven.attempt_count} Gateway Attempts -> 1 Provider Row -> Identical Receipt (${proven.provider_receipt_id})`
-    : "";
+  let proof = "";
+  if (reconciled) {
+    const blocked = events.some((event) => event.intent_id === reconciled.intent_id
+      && event.id < reconciled.id && event.event_type === "BLIND_RETRY_BLOCKED");
+    proof = blocked
+      ? "PROVEN: Lost Response on Legacy Provider -> Blind Retry Blocked -> Reconciled 1 Row (0 Duplicates)"
+      : "PROVEN: Lost Response on Legacy Provider -> Reconciled 1 Row (0 Duplicates)";
+  } else if (proven) {
+    proof = `PROVEN: ${proven.attempt_count} Gateway Attempts -> 1 Provider Row -> Identical Receipt (${proven.provider_receipt_id})`;
+  }
+  ui.proof.textContent = proof;
+  ui.proof.hidden = !proof;
 
   const refunds = [...state.provider_refunds].sort((a, b) => b.created_at.localeCompare(a.created_at));
   renderTable(ui.refunds, refunds, providerRow, "Provider refunds appear here after commit.");
   renderTable(ui.orders, state.orders, orderRow, "No seeded orders.");
 
-  const events = [...state.events].sort((a, b) => b.id - a.id);
   ui.trace.replaceChildren(...(events.length
     ? events.map(eventRow)
     : [element("li", "empty", "No execution events yet.")]));
+}
+
+function benchmarkRow(scenario) {
+  const row = element("tr");
+  cell(row, scenario.name);
+  cell(row, scenario.attempts, "number");
+  cell(row, scenario.provider_rows, "number");
+  const duplicates = `${scenario.duplicates} ${scenario.duplicates === 1 ? "duplicate" : "duplicates"}`;
+  cell(row, duplicates).replaceChildren(pill(duplicates, scenario.duplicates ? "error" : "success"));
+  const outcome = scenario.status.replaceAll("_", " ");
+  cell(row, scenario.passed ? outcome : `${outcome} (check failed)`);
+  return row;
+}
+
+function renderBenchmark({ cases, latency }) {
+  renderTable(ui.benchmarkCases, cases, benchmarkRow, "No scenarios were reported.");
+  ui.benchmarkLatency.replaceChildren(
+    pill(`Propose + dispatch median ${latency.propose_dispatch_median_ms.toFixed(2)} ms`),
+    pill(`Propose + dispatch p95 ${latency.propose_dispatch_p95_ms.toFixed(2)} ms`),
+    pill(`Replay median ${latency.replay_median_ms.toFixed(2)} ms`),
+    pill(`Replay p95 ${latency.replay_p95_ms.toFixed(2)} ms`),
+  );
+  ui.benchmarkStatus.textContent = `Measured ${latency.samples} samples per operation.`;
+  ui.benchmarkResults.hidden = false;
 }
 
 async function loadHealth() {
@@ -369,6 +444,25 @@ ui.reset.addEventListener("click", () => {
     renderState(await request("/api/reset", "POST"));
     showResult("neutral", "Demo database reset", "Seeded orders are ready.");
   }, { refresh: false });
+});
+
+ui.benchmark.addEventListener("click", async () => {
+  if (ui.benchmark.getAttribute("aria-disabled") === "true") return;
+  ui.benchmark.setAttribute("aria-disabled", "true");
+  ui.benchmark.textContent = "Running Benchmark…";
+  ui.benchmarkStatus.dataset.tone = "neutral";
+  ui.benchmarkStatus.textContent = "Running synthetic scenarios and measuring latency…";
+  ui.benchmarkResults.hidden = true;
+  ui.benchmarkDialog.showModal();
+  try {
+    renderBenchmark(await request("/api/benchmark", "POST"));
+  } catch (error) {
+    ui.benchmarkStatus.dataset.tone = "error";
+    ui.benchmarkStatus.textContent = `Benchmark failed. ${error.message}`;
+  } finally {
+    ui.benchmark.removeAttribute("aria-disabled");
+    ui.benchmark.textContent = "Run Live Benchmark";
+  }
 });
 
 async function start() {

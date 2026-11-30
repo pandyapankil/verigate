@@ -1,13 +1,14 @@
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from verigate.ai_parser import is_gemini_configured
-from verigate.db import init_db, reset_db
+from verigate.db import db_path_override, init_db, reset_db
 from verigate.fixtures import PRESET_TICKETS
 from verigate.gateway import (
     approve_intent,
@@ -15,10 +16,13 @@ from verigate.gateway import (
     get_state_snapshot,
     naive_refund,
     propose_refund,
+    reconcile_intent,
+    run_benchmark,
 )
 from verigate.schemas import (
     ActionResponseOut,
     ApproveRequest,
+    BenchmarkReportOut,
     DispatchRequest,
     DispatchResultOut,
     NaiveRefundRequest,
@@ -70,10 +74,22 @@ def reset() -> StateSnapshotOut:
     return get_state_snapshot()
 
 
+@app.post("/api/benchmark", response_model=BenchmarkReportOut)
+def benchmark() -> BenchmarkReportOut:
+    with TemporaryDirectory(prefix="verigate-benchmark-") as directory:
+        token = db_path_override.set(str(Path(directory) / "benchmark.db"))
+        try:
+            init_db()
+            return run_benchmark()
+        finally:
+            db_path_override.reset(token)
+
+
 app.get("/api/state")(get_state_snapshot)
 app.post("/api/refunds/propose", response_model=ProposeResponseOut)(propose_refund)
 app.post("/api/refunds/{intent_id}/approve", response_model=ActionResponseOut)(approve_intent)
 app.post("/api/refunds/{intent_id}/dispatch", response_model=ActionResponseOut)(dispatch_intent)
+app.post("/api/refunds/{intent_id}/reconcile", response_model=ActionResponseOut)(reconcile_intent)
 app.post("/api/naive/refund", response_model=DispatchResultOut)(naive_refund)
 
 
