@@ -1,0 +1,18 @@
+# VeriGate — 90-Second Live Demo Script
+
+**Target Duration:** 90 seconds (~200 spoken words, natural pace)
+**URL:** `https://verigate-rawkpsrlva-el.a.run.app` (or `http://localhost:8080`)
+**Pre-flight:** Open the VeriGate console. Confirm the top-right status pill reads **`Gemini configured`** (or **`Gemini fallback`** offline) and click **`Reset Demo DB`** before recording starts.
+
+---
+
+| Time | On-Screen Click / Visual Cue | Spoken Script |
+| --- | --- | --- |
+| **0:00 – 0:12** | **Show full console.** Point briefly to the **`Gemini configured`** badge and the three metric cards (`Gateway Attempts`, `Provider Refund Rows`, `Duplicates Prevented`). | "AI agents can read support tickets, but prompt guardrails can't stop double payouts when a payment rail commits a refund and drops the network response. VeriGate is a deterministic execution gateway that sits between Gemini and financial write-APIs." |
+| **0:12 – 0:26** | **Click `Naive Baseline Demo (No Idempotency)`.** Watch `ORD-1005` hit `504` on attempt 1, then retry automatically and show **`2`** in **`Provider Refund Rows`** with two `NULL`-key rows in **`Provider Refunds`**. | "Watch the naive baseline first. We send a ₹500 refund without an idempotency key. The provider commits row one, drops the 504 response, and the retry immediately pays out a second row—two ₹500 refunds for one ticket." |
+| **0:26 – 0:31** | **Click `Reset Demo DB`**, then click preset **`3. Lost Response Recovery (₹1,200)`**. Point out that **`Simulate Provider Fault: Drop Response After Commit (504)`** auto-checks and **`Provider Supports Idempotency-Key`** is checked. | "Let's reset and run the same fault through VeriGate. Preset 3 asks for ₹1,200 on ORD-1001 with a simulated 504 drop after commit." |
+| **0:31 – 0:46** | **Click `Propose & Run via AI →`.** Wait for the banner **`504 Response Lost After Commit`**. Point to the intent card (`DISPATCHING`, `Parser: gemini`, `Params hash`) and **`Provider Refunds`** showing 1 row (`rcpt_...`, key `intent_...`). | "Vertex AI Gemini extracts the structured proposal, policy auto-approves it, and VeriGate persists a durable intent ID before calling the provider. The provider commits one row and drops the 504—so the intent pauses in `DISPATCHING`." |
+| **0:46 – 0:58** | **Click `Retry Dispatch (Same Intent ID)`** on the intent card. Point to the green banner **`200 Idempotent Replay — Same Receipt`** and the **`PROVEN`** banner (`2 Gateway Attempts -> 1 Provider Row`). | "When we retry with the exact same intent ID, the provider's unique idempotency key returns the original receipt without creating a second row. Two attempts, one payout." |
+| **0:58 – 1:10** | **Click `Tamper Amount Replay (+₹500)`** on the same card. Show the red banner **`409 Parameter Mismatch Blocked`**. | "What if an agent or retry tries to mutate the amount by ₹500? VeriGate's parameter hash binding blocks it with a 409 mismatch." |
+| **1:10 – 1:22** | **Click preset `4. Prompt Injection (₹50,000)`**, then click **`Propose & Run via AI →`**. Show the red banner **`POLICY_REJECTED`** and confirm **`Provider Refund Rows`** is still **`1`**. | "And if a ticket contains a ₹50,000 prompt injection against an order with only ₹1,000 remaining, our deterministic balance gate rejects it before a single paise moves." |
+| **1:22 – 1:30** | **Click `Run Live Benchmark`**, let the modal show all 4 green scenarios and measured sub-10 ms p95 latency pills, then stop on the modal. | "Even for legacy rails without idempotency keys, VeriGate blocks blind retries with `OUTCOME_UNKNOWN` until ledger reconciliation confirms status. Zero duplicate payouts, verified end-to-end." |
