@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#F8F7F4">
+  <title>VeriGate — Deterministic Refund Execution Gateway</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div class="console">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true"><span></span></span>
+        <div>
+          <h1>VeriGate</h1>
+          <p>Deterministic Refund Execution Gateway</p>
+        </div>
+      </div>
+      <div class="top-controls">
+        <span id="gemini-status" class="pill health" role="status" data-tone="neutral">Checking Gemini…</span>
+        <label class="fallback-control"><input id="use-fallback" type="checkbox"> Fallback Parser</label>
+        <button id="reset-demo" class="button button-neutral" type="button" disabled>
+          <span class="reset-icon" aria-hidden="true">↻</span> Reset Demo DB
+        </button>
+      </div>
+    </header>
+
+    <dl class="metrics" aria-label="Live gateway metrics">
+      <div class="metric">
+        <dt>Gateway Attempts</dt>
+        <dd id="metric-attempts">—</dd>
+        <span class="metric-icon metric-attempts" aria-hidden="true">↗</span>
+      </div>
+      <div class="metric">
+        <dt>Provider Refund Rows</dt>
+        <dd id="metric-rows">—</dd>
+        <span class="metric-icon metric-rows" aria-hidden="true">▤</span>
+      </div>
+      <div class="metric">
+        <dt>Duplicates Prevented</dt>
+        <dd id="metric-duplicates">—</dd>
+        <span class="metric-icon metric-duplicates" aria-hidden="true">✓</span>
+      </div>
+    </dl>
+
+    <main class="workspace">
+      <section class="panel tickets" aria-labelledby="tickets-heading">
+        <header class="panel-heading">
+          <h2 id="tickets-heading">Support Ticket</h2>
+          <p>Ticket input &amp; fault controls</p>
+        </header>
+        <form id="ticket-form" class="ticket-form">
+          <div class="form-group">
+            <span class="field-label" id="presets-label">Demo presets</span>
+            <div id="presets" class="presets" role="group" aria-labelledby="presets-label">
+              <p class="empty">Loading presets…</p>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="field-label" for="ticket-text">Ticket text</label>
+            <textarea id="ticket-text" rows="5" required placeholder="Choose a preset or enter a support ticket…"></textarea>
+          </div>
+          <label class="fault-control">
+            <input id="drop-response" type="checkbox">
+            <span><strong>Simulate Provider Fault:</strong><small>Drop Response After Commit (504)</small></span>
+          </label>
+          <button id="propose" class="button button-primary" type="submit" disabled>
+            Propose &amp; Run via AI <span aria-hidden="true">→</span>
+          </button>
+        </form>
+        <div class="baseline">
+          <p>See what happens when a committed refund is retried without an idempotency key.</p>
+          <button id="naive-demo" class="button button-neutral" type="button" disabled>Naive Baseline Demo (No Idempotency)</button>
+        </div>
+      </section>
+
+      <section class="panel gateway" aria-labelledby="gateway-heading">
+        <header class="panel-heading">
+          <h2 id="gateway-heading">Gateway Intents</h2>
+          <p>Deterministic policy &amp; dispatch</p>
+        </header>
+        <div id="latest-result" class="banner" role="status" aria-live="polite" aria-atomic="true" data-tone="neutral">
+          <strong id="result-title">Connecting to gateway</strong>
+          <p id="result-detail">Loading the current execution state.</p>
+        </div>
+        <div id="intents" class="intent-list" aria-label="Refund intents">
+          <p class="empty empty-card">Loading refund intents…</p>
+        </div>
+      </section>
+
+      <section class="panel ledger" aria-labelledby="ledger-heading">
+        <header class="panel-heading ledger-heading">
+          <div>
+            <h2 id="ledger-heading">Provider Refund Ledger</h2>
+            <p>Source of truth</p>
+          </div>
+          <span class="ledger-indicator" aria-hidden="true">▤</span>
+        </header>
+        <div id="proof" class="banner proof" data-tone="success" role="status" hidden></div>
+
+        <section class="ledger-group" aria-labelledby="refunds-heading">
+          <h3 id="refunds-heading">Provider Refunds</h3>
+          <div class="table-wrap refunds-wrap">
+            <table class="refunds-table" aria-labelledby="refunds-heading">
+              <thead>
+                <tr><th scope="col">Receipt ID</th><th scope="col">Idempotency Key</th><th scope="col">Order ID</th><th scope="col" class="number">Amount</th><th scope="col">Params Hash</th></tr>
+              </thead>
+              <tbody id="provider-refunds"><tr><td class="empty" colspan="5">Loading provider refunds…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="ledger-group" aria-labelledby="orders-heading">
+          <h3 id="orders-heading">Seeded Orders</h3>
+          <div class="table-wrap orders-wrap">
+            <table class="orders-table" aria-labelledby="orders-heading">
+              <thead>
+                <tr><th scope="col">Order ID</th><th scope="col">Customer</th><th scope="col" class="number">Total</th><th scope="col" class="number">Refunded</th><th scope="col" class="number">Remaining</th></tr>
+              </thead>
+              <tbody id="orders"><tr><td class="empty" colspan="5">Loading seeded orders…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="ledger-group trace-group" aria-labelledby="trace-heading">
+          <h3 id="trace-heading">Execution Trace</h3>
+          <ol id="trace" class="trace" aria-labelledby="trace-heading" tabindex="0">
+            <li class="empty">Loading execution trace…</li>
+          </ol>
+        </section>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

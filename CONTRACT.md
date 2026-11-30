@@ -107,6 +107,8 @@ Must export:
 
 ### `verigate.ai_parser`
 Must export:
+- `is_gemini_configured() -> bool`
+  - Returns `True` when `GOOGLE_CLOUD_PROJECT` is set to a non-empty value.
 - `parse_ticket_to_proposal(ticket_text: str, use_fallback: bool = False) -> tuple[RefundProposal, str]`
   - Returns `(proposal, parser_source)` where `parser_source` is `"gemini"` or `"fallback"`.
 
@@ -117,7 +119,8 @@ Must export:
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `VERIGATE_DB_PATH` | `./verigate.db` | Read dynamically per SQLite connection (must not be cached only at module import time). |
-| `GEMINI_API_KEY` | *(unset / optional)* | Optional; parser falls back cleanly to deterministic parser (`"fallback"`) when absent or on error. |
+| `GOOGLE_CLOUD_PROJECT` | *(unset / optional)* | Optional GCP project ID for Vertex AI via ADC (`genai.Client(vertexai=True, project=..., location=...)`); parser falls back cleanly to deterministic parser (`"fallback"`) when absent or on error. |
+| `GOOGLE_CLOUD_LOCATION` | `global` | Vertex AI location passed to `genai.Client` when `GOOGLE_CLOUD_PROJECT` is set. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model identifier used by `verigate.ai_parser` and reported by `/api/health`. |
 | `PORT` | `8080` | HTTP server listen port. |
 
@@ -128,7 +131,7 @@ Must export:
 | Method & Path | Request Body | Response Model / Shape | Behavior Notes |
 | --- | --- | --- | --- |
 | `GET /` | — | HTML (`static/index.html`) | Serves the frontend UI. |
-| `GET /api/health` | — | `{"status": "ok", "gemini_configured": bool, "gemini_model": str}` | Reports service health and whether `GEMINI_API_KEY` is configured. |
+| `GET /api/health` | — | `{"status": "ok", "gemini_configured": bool, "gemini_model": str}` | Reports service health and whether Vertex AI (`GOOGLE_CLOUD_PROJECT`) is configured. |
 | `GET /api/presets` | — | `list[dict]` (`PRESET_TICKETS`) | Returns preset support tickets for UI/demo. |
 | `GET /api/state` | — | `StateSnapshotOut` | Returns current orders, intents, provider refunds, execution events, and metrics. |
 | `POST /api/reset` | — | `StateSnapshotOut` | Resets and reseeds SQLite DB with `SEED_ORDERS`, returns fresh `StateSnapshotOut`. |
